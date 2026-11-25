@@ -1,10 +1,16 @@
 # 파트별 노드
-from data import data
-from ai_pattern import ai_pattern
-from time_optimizer import time_optimizer
-from test_schedule import test_schedule
-from output import output
+
+# 1번 - 데이터 전처리 및 AI 패턴 분석
+from nodes.data import data
+from nodes.ai_pattern import ai_pattern
+# 2번 - 시간표 최적화
+from nodes.time_optimizer import time_optimizer
+# 3번 - 검증 및 결과 출력
+from nodes.test_schedule import test_schedule
+from nodes.output import output
+# 공통 State
 from State import State
+
 
 #import os, re, time, shutil, subprocess, base64, mimetypes, ast
 from typing import List, Dict
