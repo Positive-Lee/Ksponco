@@ -1,7 +1,7 @@
 from typing import TypedDict
 
- # State 가변 가능 
-class State(TypedDict, total=False):
+
+class State(TypedDict):
 
     retry_count: int  # 반복 횟수
 
