@@ -1,6 +1,6 @@
 from typing import TypedDict
 
-
+ # State 가변 가능 
 class State(TypedDict, total=False):
 
     retry_count: int  # 반복 횟수
@@ -22,22 +22,35 @@ class State(TypedDict, total=False):
     output_result: str  # 최종 출력
 
 
-# 현재 권장 시간표 데이터 구조
-# input_data, nice_time 공통 형식
-# 팀원 컨펌 이후 Course 정의 예정
+# 팀원 컨펌 이후 적용할 State.py 코드
+# Course 데이터 구조 확정 후 적용 예정
+# input_data, nice_time을 list[dict]에서 list[Course]로 변경
 
 '''
-list[Course]
+class Course(TypedDict):
+    course_id: str
+    course: str
+    center: str
+    day: str
+    start_time: str
+    end_time: str
+    capacity: int
 
-[
-    {
-        "course_id": "001",
-        "course": "수영",
-        "center": "분당",
-        "day": "월",
-        "start_time": "09:00",
-        "end_time": "10:00",
-        "capacity": 30
-    }
-]
+class State(TypedDict, total=False):
+
+    retry_count: int
+
+    input_data: list[Course]
+    processed_data: dict
+    ugly_time: str
+
+    nice_time: list[Course]
+    optimization_status: str
+
+    evaluation: str
+    retry_reason: str
+    validation_result: dict
+
+    final_time: str
+    output_result: str    
 '''
