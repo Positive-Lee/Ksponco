@@ -10,9 +10,29 @@ from sklearn.metrics import silhouette_score
 def data(state):
     path1 = r'C:\Users\User\Desktop\gongmo\bundang_time.csv'
     path2 = r'C:\Users\User\Desktop\gongmo\sports_time.csv'
+    path3 = r'C:\Users\User\Desktop\gongmo\ansan_time.csv'
+    path4 = r'C:\Users\User\Desktop\gongmo\anyang_time.csv'
+    path5 = r'C:\Users\User\Desktop\gongmo\gunpo_time.csv'
+    path6 = r'C:\Users\User\Desktop\gongmo\gwangmyeong_time.csv'
+    path7 = r'C:\Users\User\Desktop\gongmo\hwaseong_time.csv'
+    path8 = r'C:\Users\User\Desktop\gongmo\pyeongtaek_time.csv'
+    path9 = r'C:\Users\User\Desktop\gongmo\seongnam_time.csv'
+    path10 = r'C:\Users\User\Desktop\gongmo\siheung_time.csv'
+    path11 = r'C:\Users\User\Desktop\gongmo\suwon_time.csv'
+    path12 = r'C:\Users\User\Desktop\gongmo\yongin_time.csv'
 
     data1 = pd.read_csv(path1, encoding='cp949')
     data2 = pd.read_csv(path2, encoding='cp949')
+    data3 = pd.read_csv(path3, encoding='cp949')
+    data4 = pd.read_csv(path4, encoding='cp949')
+    data5 = pd.read_csv(path5, encoding='cp949')
+    data6 = pd.read_csv(path6, encoding='cp949')
+    data7 = pd.read_csv(path7, encoding='cp949')
+    data8 = pd.read_csv(path8, encoding='cp949')
+    data9 = pd.read_csv(path9, encoding='cp949')
+    data10 = pd.read_csv(path10, encoding='cp949')
+    data11 = pd.read_csv(path11, encoding='cp949')
+    data12 = pd.read_csv(path12, encoding='cp949')
 
     #print(data1.columns)
     #print(data2.columns)
@@ -34,7 +54,7 @@ def data(state):
     data2['센터명'] = '올림픽'
 
     # 데이터 통합
-    df = pd.concat([data1, data2], ignore_index=True)
+    df = pd.concat([data1, data2, data3, data4, data5, data6, data7, data8, data9, data10, data11, data12], ignore_index=True)
 
     #print(df.head())
 
@@ -104,28 +124,29 @@ def data(state):
     # 군집 수별 Inertia 저장
     inertias = []
 
-    # K = 2 ~ 10
-    for k in range(2, 11):
+    # K = 2 ~ 30
+    for k in range(2, 30):
         model = KMeans(n_clusters=k, random_state=42, n_init=10)
         model.fit(X_scaled)
         inertias.append(model.inertia_)
 
     # 엘보우 그래프
-    # 그래프 분석결과 명확한 결과는 K=8일때
+    # 그래프 분석결과 명확한 결과는 K=14일때
     # plt.figure(figsize=(8, 5))
-    # plt.plot(range(2, 11), inertias, marker='o')
+    # plt.plot(range(2, 30), inertias, marker='o')
     # plt.xlabel('Number of Clusters (K)')
     # plt.ylabel('Inertia')
     # plt.title('K-Means Elbow Method')
-    # plt.xticks(range(2, 11))
+    # plt.xticks(range(2, 30))
     # plt.grid(True)
     # plt.show()
 
     # 군집 수별 Silhouette Score
-    # scores = []
+    scores = []
 
-    #명확한 분석을 위해 K=6,7,8로 설정해 비교
-    # for k in [6, 7, 8]:
+    #명확한 분석을 위해 K=12,13,14,15,16로 설정해 비교
+    #K=14일때 엘보지점
+    # for k in [12, 13, 14, 15, 16, 17, 18, 19, 20]:
     #     model = KMeans(n_clusters=k, random_state=42, n_init=10)
     #     labels = model.fit_predict(X_scaled)
 
@@ -140,32 +161,32 @@ def data(state):
     #     print(f'K={k}, Silhouette Score={score:.4f}')
 
     # 그래프 출력
-    # 역시 K=8일때 가장 높은 점수로 분석결과와 일치
+    # K=18일때 가장 높은 점수
     # plt.figure(figsize=(8, 5))
-    # plt.plot([6, 7, 8], scores, marker='o')
+    # plt.plot([12, 13, 14, 15, 16, 17, 18, 19, 20], scores, marker='o')
     # plt.xlabel('Number of Clusters (K)')
     # plt.ylabel('Silhouette Score')
     # plt.title('K-Means Silhouette Score')
-    # plt.xticks([6, 7, 8])
+    # plt.xticks([12, 13, 14, 15, 16, 17, 18, 19, 20])
     # plt.grid(True)
     # plt.show()
 
-    # K-Means 모델 학습
-    kmeans = KMeans(n_clusters=8, random_state=42, n_init=10)
+    # # K-Means 모델 학습
+    kmeans = KMeans(n_clusters=18, random_state=42, n_init=10)
 
-    # 군집 학습 및 예측
+    # # 군집 학습 및 예측
     labels = kmeans.fit_predict(X_scaled)
 
-    # 군집 결과 저장
+    # # 군집 결과 저장
     X['cluster'] = labels
 
-    # 군집별 데이터 개수 확인
-    #print(X['cluster'].value_counts().sort_index())
+    # # 군집별 데이터 개수 확인
+    print(X['cluster'].value_counts().sort_index())
 
-    # 군집별 평균값 확인
+    # # 군집별 평균값 확인
     cluster_summary = X.groupby('cluster').mean()
 
-    #print(cluster_summary.round(2))
+    print(cluster_summary.round(2))
 
     return {
         "processed_data": {
@@ -175,3 +196,7 @@ def data(state):
         "cluster_summary": cluster_summary
         }
     }
+
+# if __name__ == "__main__":
+#     result = data({})
+#     print(result["processed_data"]["cluster_summary"])
