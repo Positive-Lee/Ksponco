@@ -3,11 +3,13 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 import warnings
+
 from sklearn.preprocessing import StandardScaler
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
 
 def data(state):
+
     path1 = r'C:\Users\User\Desktop\gongmo\bundang_time.csv'
     path2 = r'C:\Users\User\Desktop\gongmo\sports_time.csv'
     path3 = r'C:\Users\User\Desktop\gongmo\ansan_time.csv'
@@ -34,9 +36,6 @@ def data(state):
     data11 = pd.read_csv(path11, encoding='cp949')
     data12 = pd.read_csv(path12, encoding='cp949')
 
-    #print(data1.columns)
-    #print(data2.columns)
-
     # 컬럼명 통일
     data1 = data1.rename(columns={
         '시작종료시간': '수강시간',
@@ -54,149 +53,165 @@ def data(state):
     data2['센터명'] = '올림픽'
 
     # 데이터 통합
-    df = pd.concat([data1, data2, data3, data4, data5, data6, data7, data8, data9, data10, data11, data12], ignore_index=True)
-
-    #print(df.head())
-
-    # 데이터 구조 확인
-    # print(df.shape)
-    # print(df.info())
-
-    # # 결측치 확인
-    # print(df.isnull().sum())
-
-    # # 중복 데이터 확인
-    # print("중복 행:", df.duplicated().sum())
+    df = pd.concat([
+        data1, data2, data3, data4,
+        data5, data6, data7, data8,
+        data9, data10, data11, data12
+    ], ignore_index=True)
 
     # 수강대상 결측치 처리
     df['수강대상'] = df['수강대상'].fillna('미상')
 
-    # 결과 확인
-    # print(df.isnull().sum())
-
-    # print(df['수강요일'].unique())
-    # print(df['수강시간'].unique())
-    # print(df['수강월'].min())
-    # print(df['수강월'].max())
-
     # 머신러닝용 데이터 생성
-    # X는 머신러닝용 데이터
     X = df[['센터명', '수강요일', '수강시간', '정원']].copy()
-
-    # 센터명 수치화
-    X = pd.get_dummies(X, columns=['센터명'], dtype=int)
 
     # 요일별 수치화
     days = ['월', '화', '수', '목', '금', '토', '일']
 
     for day in days:
-        X[day] = X['수강요일'].str.contains(day, na=False).astype(int)
+        X[day] = X['수강요일'].str.contains(
+            day, na=False
+        ).astype(int)
 
     # 시작시간을 분 단위로 변환
     X['시작시간'] = X['수강시간'].str.split('-').str[0]
-    X['시작시간'] = pd.to_timedelta(X['시작시간'] + ':00').dt.total_seconds() / 60
+    X['시작시간'] = (
+        pd.to_timedelta(X['시작시간'] + ':00')
+        .dt.total_seconds() / 60
+    )
 
     # 기존 문자열 컬럼 삭제
     X = X.drop(columns=['수강요일', '수강시간'])
 
-    # # 결과 확인
-    # print(X.head())
-    # print(X.isnull().sum())
-    # #결과
-    #      정원  센터명_분당  센터명_올림픽  월  화  수  목  금  토  일    시작시간
-    # 0  30.0       1        0  1  1  1  1  1  0  0   540.0
-    # 1  30.0       1        0  1  1  1  1  1  0  0   540.0
-    # 2  30.0       1        0  1  1  1  1  1  0  0   540.0
-    # 3  30.0       1        0  1  1  1  1  1  0  0  1260.0
-    # 4  30.0       1        0  1  1  1  1  1  0  0  1260.0
-    # 정원         1
+    # 정원 및 시작시간 결측치 제외
+    X = X.dropna(subset=['정원', '시작시간'])
 
-    # 정원 결측치가 있는 행 제외
-    X = X.dropna(subset=['정원'])
+    # 센터별 K-Means 학습
+    X_list = []
+    scaled_list = []
+    k_results = []
 
-    # 스케일링
-    scaler = StandardScaler()
-    X_scaled = scaler.fit_transform(X)
+    cluster_offset = 0
 
-    # 결과 확인
-    #print(X_scaled[:5])
+    for center, group in X.groupby('센터명'):
 
-    # 군집 수별 Inertia 저장
-    inertias = []
+        # 센터명 제외하고 학습
+        features = group.drop(columns=['센터명']).copy()
 
-    # K = 2 ~ 30
-    for k in range(2, 30):
-        model = KMeans(n_clusters=k, random_state=42, n_init=10)
-        model.fit(X_scaled)
-        inertias.append(model.inertia_)
+        # 스케일링
+        scaler = StandardScaler()
+        X_scaled_center = scaler.fit_transform(features)
 
-    # 엘보우 그래프
-    # 그래프 분석결과 명확한 결과는 K=14일때
-    # plt.figure(figsize=(8, 5))
-    # plt.plot(range(2, 30), inertias, marker='o')
-    # plt.xlabel('Number of Clusters (K)')
-    # plt.ylabel('Inertia')
-    # plt.title('K-Means Elbow Method')
-    # plt.xticks(range(2, 30))
-    # plt.grid(True)
-    # plt.show()
+        # 센터별 최적 K 탐색
+        best_k = None
+        best_score = -1
 
-    # 군집 수별 Silhouette Score
-    scores = []
+        max_k = min(20, len(features) - 1)
 
-    #명확한 분석을 위해 K=12,13,14,15,16로 설정해 비교
-    #K=14일때 엘보지점
-    # for k in [12, 13, 14, 15, 16, 17, 18, 19, 20]:
-    #     model = KMeans(n_clusters=k, random_state=42, n_init=10)
-    #     labels = model.fit_predict(X_scaled)
+        for k in range(2, max_k + 1):
 
-    #     score = silhouette_score(
-    #         X_scaled,
-    #         labels,
-    #         sample_size=5000,
-    #         random_state=42
-    #     )
-    #     scores.append(score)
+            model = KMeans(
+                n_clusters=k,
+                random_state=42,
+                n_init=10
+            )
 
-    #     print(f'K={k}, Silhouette Score={score:.4f}')
+            labels = model.fit_predict(X_scaled_center)
 
-    # 그래프 출력
-    # K=18일때 가장 높은 점수
-    # plt.figure(figsize=(8, 5))
-    # plt.plot([12, 13, 14, 15, 16, 17, 18, 19, 20], scores, marker='o')
-    # plt.xlabel('Number of Clusters (K)')
-    # plt.ylabel('Silhouette Score')
-    # plt.title('K-Means Silhouette Score')
-    # plt.xticks([12, 13, 14, 15, 16, 17, 18, 19, 20])
-    # plt.grid(True)
-    # plt.show()
+            score = silhouette_score(
+                X_scaled_center,
+                labels,
+                sample_size=min(1000, len(features)),
+                random_state=42
+            )
 
-    # # K-Means 모델 학습
-    kmeans = KMeans(n_clusters=18, random_state=42, n_init=10)
+            if score > best_score:
+                best_score = score
+                best_k = k
 
-    # # 군집 학습 및 예측
-    labels = kmeans.fit_predict(X_scaled)
+        # 선택된 K로 최종 학습
+        kmeans = KMeans(
+            n_clusters=best_k,
+            random_state=42,
+            n_init=10
+        )
 
-    # # 군집 결과 저장
-    X['cluster'] = labels
+        labels = kmeans.fit_predict(X_scaled_center)
 
-    # # 군집별 데이터 개수 확인
-    print(X['cluster'].value_counts().sort_index())
+        # 센터별 군집 번호가 겹치지 않도록 설정
+        group = group.copy()
+        group['cluster'] = labels + cluster_offset
 
-    # # 군집별 평균값 확인
-    cluster_summary = X.groupby('cluster').mean()
+        cluster_offset += best_k
 
-    print(cluster_summary.round(2))
+        X_list.append(group)
+
+        scaled_list.append(
+            pd.DataFrame(
+                X_scaled_center,
+                index=group.index,
+                columns=features.columns
+            )
+        )
+
+        k_results.append({
+            '센터명': center,
+            '최적 K': best_k,
+            'Silhouette Score': round(best_score, 4),
+            '데이터 수': len(group)
+        })
+
+    # 센터별 결과 통합
+    X = pd.concat(X_list).sort_index()
+
+    X_scaled = (
+        pd.concat(scaled_list)
+        .sort_index()
+        .to_numpy()
+    )
+
+    # 군집별 평균값
+    cluster_summary = X.groupby('cluster').mean(
+        numeric_only=True
+    )
+
+    # 군집별 센터명 추가
+    cluster_summary.insert(
+        0,
+        '센터명',
+        X.groupby('cluster')['센터명'].first()
+    )
+
+    # 센터별 K 선택 결과
+    k_summary = pd.DataFrame(k_results)
 
     return {
         "processed_data": {
-        "df": df,
-        "X": X,
-        "X_scaled": X_scaled,
-        "cluster_summary": cluster_summary
+            "df": df,
+            "X": X,
+            "X_scaled": X_scaled,
+            "cluster_summary": cluster_summary,
+            "k_summary": k_summary
         }
     }
 
-# if __name__ == "__main__":
-#     result = data({})
-#     print(result["processed_data"]["cluster_summary"])
+
+if __name__ == "__main__":
+    result = data({})
+
+    print("\n[센터별 최적 K]")
+    print(result["processed_data"]["k_summary"].to_string(index=False))
+
+    print("\n[군집별 데이터 개수]")
+    print(
+        result["processed_data"]["X"]
+        .groupby(['센터명', 'cluster'])
+        .size()
+    )
+
+    print("\n[군집별 평균값]")
+    print(
+        result["processed_data"]["cluster_summary"]
+        .round(2)
+        .to_string()
+    )
