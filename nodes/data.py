@@ -3,25 +3,40 @@ import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
 import warnings
+from pathlib import Path
 
 from sklearn.preprocessing import StandardScaler
 from sklearn.cluster import KMeans
 from sklearn.metrics import silhouette_score
 
 def data(state):
+        #저희 폴더위치 맞추려면 이렇게 수정 해야할것같아서 수정했습니다 이대로 돌리면 3명다 될거에요~
+    data_dir = Path(__file__).resolve().parent.parent / "data"
 
-    path1 = r'C:\Users\User\Desktop\gongmo\bundang_time.csv'
-    path2 = r'C:\Users\User\Desktop\gongmo\sports_time.csv'
-    path3 = r'C:\Users\User\Desktop\gongmo\ansan_time.csv'
-    path4 = r'C:\Users\User\Desktop\gongmo\anyang_time.csv'
-    path5 = r'C:\Users\User\Desktop\gongmo\gunpo_time.csv'
-    path6 = r'C:\Users\User\Desktop\gongmo\gwangmyeong_time.csv'
-    path7 = r'C:\Users\User\Desktop\gongmo\hwaseong_time.csv'
-    path8 = r'C:\Users\User\Desktop\gongmo\pyeongtaek_time.csv'
-    path9 = r'C:\Users\User\Desktop\gongmo\seongnam_time.csv'
-    path10 = r'C:\Users\User\Desktop\gongmo\siheung_time.csv'
-    path11 = r'C:\Users\User\Desktop\gongmo\suwon_time.csv'
-    path12 = r'C:\Users\User\Desktop\gongmo\yongin_time.csv'
+    path1 = data_dir / "bundang_time.csv"
+    path2 = data_dir / "sports_time.csv"
+    path3 = data_dir / "ansan_time.csv"
+    path4 = data_dir / "anyang_time.csv"
+    path5 = data_dir / "gunpo_time.csv"
+    path6 = data_dir / "gwangmyeong_time.csv"
+    path7 = data_dir / "hwaseong_time.csv"
+    path8 = data_dir / "pyeongtaek_time.csv"
+    path9 = data_dir / "seongnam_time.csv"
+    path10 = data_dir / "siheung_time.csv"
+    path11 = data_dir / "suwon_time.csv"
+    path12 = data_dir / "yongin_time.csv"
+    # path1 = r'C:\Users\User\Desktop\gongmo\bundang_time.csv'
+    # path2 = r'C:\Users\User\Desktop\gongmo\sports_time.csv'
+    # path3 = r'C:\Users\User\Desktop\gongmo\ansan_time.csv'
+    # path4 = r'C:\Users\User\Desktop\gongmo\anyang_time.csv'
+    # path5 = r'C:\Users\User\Desktop\gongmo\gunpo_time.csv'
+    # path6 = r'C:\Users\User\Desktop\gongmo\gwangmyeong_time.csv'
+    # path7 = r'C:\Users\User\Desktop\gongmo\hwaseong_time.csv'
+    # path8 = r'C:\Users\User\Desktop\gongmo\pyeongtaek_time.csv'
+    # path9 = r'C:\Users\User\Desktop\gongmo\seongnam_time.csv'
+    # path10 = r'C:\Users\User\Desktop\gongmo\siheung_time.csv'
+    # path11 = r'C:\Users\User\Desktop\gongmo\suwon_time.csv'
+    # path12 = r'C:\Users\User\Desktop\gongmo\yongin_time.csv'
 
     data1 = pd.read_csv(path1, encoding='cp949')
     data2 = pd.read_csv(path2, encoding='cp949')
