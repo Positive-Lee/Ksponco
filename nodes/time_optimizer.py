@@ -3,25 +3,30 @@ import re
 import pulp
 import pandas as pd
 
+from collections import defaultdict
+from pathlib import Path
 
-# 기존 강좌를 유지하면서 신규 강좌 편성 최적화
 
 DAYS = ["월", "화", "수", "목", "금", "토", "일"]
 
 
+# 시간 변환
 def to_minutes(time_text):
-    """HH:MM 문자열을 분 단위로 변환"""
     hour, minute = map(int, time_text.split(":"))
+
+    if not (0 <= hour < 24 and 0 <= minute < 60):
+        raise ValueError("잘못된 시간입니다.")
+
     return hour * 60 + minute
 
 
 def to_time(minutes):
-    """분 단위를 HH:MM 문자열로 변환"""
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
+# 수강시간 파싱
 def parse_time_range(value):
-    """수강시간 문자열에서 시작·종료시간 추출"""
+
     match = re.search(
         r"(\d{1,2}:\d{2})\s*[-~]\s*(\d{1,2}:\d{2})",
         str(value)
@@ -30,8 +35,11 @@ def parse_time_range(value):
     if not match:
         return None
 
-    start = to_minutes(match.group(1))
-    end = to_minutes(match.group(2))
+    try:
+        start = to_minutes(match.group(1))
+        end = to_minutes(match.group(2))
+    except ValueError:
+        return None
 
     if end <= start:
         return None
@@ -39,21 +47,25 @@ def parse_time_range(value):
     return start, end
 
 
+# 시간표 최적화
 def time_optimizer(state):
-    # 담당자의 전처리 데이터
+
+    # 1. 전처리 데이터 불러오기
     df = state["processed_data"]["df"].copy()
 
-    # 운영자가 지정한 편성 조건
     center = state["center"]
     target_month = state["target_month"]
-    new_courses = state["new_courses"]
 
-    opening = to_minutes(state.get("opening_time", "09:00"))
-    closing = to_minutes(state.get("closing_time", "21:00"))
-    interval = state.get("interval_minutes", 30)
+    # 목적함수 가중치
+    demand_weight = state.get("demand_weight", 1.0)
+    vacancy_weight = state.get("vacancy_weight", 0.3)
+    change_weight = state.get("change_weight", 0.5)
 
-    # 센터 및 분석 월 필터링
-    df["수강월"] = pd.to_datetime(df["수강월"], errors="coerce")
+    # 2. 센터 및 분석 월 필터링
+    df["수강월"] = pd.to_datetime(
+        df["수강월"],
+        errors="coerce"
+    )
 
     df = df[
         (df["센터명"] == center)
@@ -64,13 +76,49 @@ def time_optimizer(state):
         return {
             "nice_time": [],
             "optimization_status": "NoData",
-            "message": "해당 센터와 월의 강좌 데이터가 없습니다."
+            "message": "해당 센터와 월의 데이터가 없습니다."
         }
 
-    # 기존 강좌의 요일·시간 추출
-    existing = []
+    # 3. 정원 및 지원인원 전처리
+    df["정원"] = pd.to_numeric(
+        df["정원"],
+        errors="coerce"
+    )
+
+    df["지원인원"] = pd.to_numeric(
+        df["지원인원"],
+        errors="coerce"
+    )
+
+    df["수강대상"] = df["수강대상"].fillna("미상")
+
+    original_count = len(df)
+
+    df = df.dropna(
+        subset=["종목", "정원", "지원인원"]
+    )
+
+    df = df[
+        (df["정원"] > 0)
+        & (df["지원인원"] >= 0)
+    ].copy()
+
+    # 경쟁률 및 초과 수요
+    df["경쟁률"] = df["지원인원"] / df["정원"]
+
+    df["초과지원인원"] = (
+        df["지원인원"] - df["정원"]
+    ).clip(lower=0)
+
+    df["미달인원"] = (
+        df["정원"] - df["지원인원"]
+    ).clip(lower=0)
+
+    # 4. 기존 강좌 정보 추출
+    courses = []
 
     for _, row in df.iterrows():
+
         time_range = parse_time_range(row["수강시간"])
 
         if time_range is None:
@@ -78,186 +126,578 @@ def time_optimizer(state):
 
         start, end = time_range
 
-        for day in DAYS:
-            if day in str(row["수강요일"]):
-                existing.append({
-                    "day": day,
-                    "start": start,
-                    "end": end
-                })
+        days = tuple(
+            day for day in DAYS
+            if day in str(row["수강요일"])
+        )
 
-    # 신규 강좌별 후보 시간 생성
-    candidates = {}
+        if not days:
+            continue
 
-    for i, course in enumerate(new_courses):
-        duration = course["duration"]
-        allowed_days = course.get("allowed_days", DAYS)
-        slots = []
+        capacity = int(row["정원"])
+        applicants = int(row["지원인원"])
 
-        for day in allowed_days:
-            if day not in DAYS:
-                continue
+        if capacity <= 0:
+            continue
 
-            for start in range(
-                opening,
-                closing - duration + 1,
-                interval
+        courses.append({
+            "course": str(row["강좌명"]),
+            "sport": str(row["종목"]),
+            "audience": str(row["수강대상"]),
+            "days": days,
+            "start": start,
+            "end": end,
+            "duration": end - start,
+            "capacity": capacity,
+            "applicants": applicants
+        })
+
+    if not courses:
+        return {
+            "nice_time": [],
+            "optimization_status": "NoData",
+            "message": "유효한 강좌 데이터가 없습니다."
+        }
+
+    # 5. 종목 및 수강대상별 수요 분석
+    demand = defaultdict(int)
+    original_supply = defaultdict(int)
+    sport_count = defaultdict(int)
+
+    for course in courses:
+
+        group = (
+            course["sport"],
+            course["audience"]
+        )
+
+        demand[group] += course["applicants"]
+        original_supply[group] += course["capacity"]
+
+        sport_count[course["sport"]] += 1
+
+    # 6. 기존 운영 자원 계산
+    # 주간 총 강좌 운영시간
+    original_minutes = sum(
+        course["duration"] * len(course["days"])
+        for course in courses
+    )
+
+    # 기존 동시 운영 강좌 수 계산
+    sport_occupancy = defaultdict(int)
+    total_occupancy = defaultdict(int)
+
+    for course in courses:
+
+        for day in course["days"]:
+
+            for minute in range(
+                course["start"],
+                course["end"]
             ):
-                end = start + duration
 
-                # 기존 강좌와 시간이 겹치는 개수 계산
-                overlap = sum(
-                    1 for item in existing
-                    if item["day"] == day
-                    and start < item["end"]
-                    and end > item["start"]
-                )
+                sport_occupancy[
+                    course["sport"], day, minute
+                ] += 1
 
-                slots.append({
-                    "day": day,
-                    "start": start,
-                    "end": end,
-                    "overlap": overlap
-                })
+                total_occupancy[day, minute] += 1
 
-        candidates[i] = slots
+    # 종목별 최대 동시 운영 강좌 수
+    sport_limits = defaultdict(int)
 
-        if not slots:
-            return {
-                "nice_time": [],
-                "optimization_status": "Infeasible",
-                "message": f"{course['course']}의 후보 시간이 없습니다."
+    for (sport, day, minute), count in sport_occupancy.items():
+
+        sport_limits[sport] = max(
+            sport_limits[sport],
+            count
+        )
+
+    # 센터 전체 최대 동시 운영 강좌 수
+    total_limit = max(
+        total_occupancy.values(),
+        default=1
+    )
+
+    # 7. 강좌 편성 후보 생성
+    # 동일한 종목, 대상, 요일, 시간, 정원,
+    # 강좌명을 가진 기존 강좌를 묶어서 처리
+    candidate_map = {}
+
+    for course in courses:
+
+        key = (
+            course["sport"],
+            course["audience"],
+            course["course"],
+            course["days"],
+            course["start"],
+            course["end"],
+            course["capacity"]
+        )
+
+        if key not in candidate_map:
+
+            candidate_map[key] = {
+                **course,
+                "original_count": 0,
+                "original_applicants": 0
             }
 
-    # PuLP 최적화 문제
-    model = pulp.LpProblem(
-        "New_Course_Optimization",
-        pulp.LpMinimize
-    )
+        candidate_map[key]["original_count"] += 1
 
-    # 신규 강좌별 후보 시간 선택 변수
-    x = {
-        (i, j): pulp.LpVariable(
-            f"x_{i}_{j}",
-            cat="Binary"
+        candidate_map[key]["original_applicants"] += (
+            course["applicants"]
         )
-        for i in candidates
-        for j in range(len(candidates[i]))
-    }
 
-    # 목적함수: 기존 강좌와 겹치는 정도 최소화
-    model += pulp.lpSum(
-        slot["overlap"] * x[i, j]
-        for i, slots in candidates.items()
-        for j, slot in enumerate(slots)
+    candidates = list(candidate_map.values())
+
+    # 8. PuLP 최적화 모델 생성
+    model = pulp.LpProblem(
+        "Demand_Based_Course_Optimization",
+        pulp.LpMaximize
     )
 
-    # 신규 강좌는 각각 한 번씩 배정
-    for i, slots in candidates.items():
+    # 후보별 최종 운영 강좌 수
+    x = {}
+
+    for i, candidate in enumerate(candidates):
+
+        x[i] = pulp.LpVariable(
+            f"course_count_{i}",
+            lowBound=0,
+            upBound=sport_limits[candidate["sport"]],
+            cat="Integer"
+        )
+
+    # 9. 수요 충족 인원 및 미충원 정원 변수
+    served = {}
+    vacancy = {}
+
+    group_indices = defaultdict(list)
+
+    for i, candidate in enumerate(candidates):
+
+        group = (
+            candidate["sport"],
+            candidate["audience"]
+        )
+
+        group_indices[group].append(i)
+
+    for j, group in enumerate(demand):
+
+        served[group] = pulp.LpVariable(
+            f"served_{j}",
+            lowBound=0,
+            upBound=demand[group],
+            cat="Integer"
+        )
+
+        vacancy[group] = pulp.LpVariable(
+            f"vacancy_{j}",
+            lowBound=0,
+            cat="Integer"
+        )
+
+        # 최적화 이후 종목·대상별 공급 정원
+        supply = pulp.lpSum(
+            candidates[i]["capacity"] * x[i]
+            for i in group_indices[group]
+        )
+
+        # 충족 인원은 공급 정원을 초과할 수 없음
+        model += served[group] <= supply
+
+        # 미충원 정원 계산
+        model += vacancy[group] == supply - served[group]
+
+    # 10. 기존 시간표 변경량 계산
+    changes = {}
+
+    for i, candidate in enumerate(candidates):
+
+        changes[i] = pulp.LpVariable(
+            f"change_{i}",
+            lowBound=0,
+            cat="Integer"
+        )
+
+        old_count = candidate["original_count"]
+
+        model += changes[i] >= x[i] - old_count
+        model += changes[i] >= old_count - x[i]
+
+    # 11. 목적함수
+    # 수요 충족 최대화
+    # 미충원 정원 및 시간표 변경 최소화
+    model += (
+        demand_weight * pulp.lpSum(served.values())
+        - vacancy_weight * pulp.lpSum(vacancy.values())
+        - change_weight * pulp.lpSum(changes.values())
+    )
+
+    # 12. 주간 총 운영시간 제한
+    model += pulp.lpSum(
+        candidate["duration"]
+        * len(candidate["days"])
+        * x[i]
+
+        for i, candidate in enumerate(candidates)
+
+    ) <= original_minutes
+
+    # 13. 종목별 최소 운영 강좌 수
+    for sport in sport_count:
+
         model += pulp.lpSum(
-            x[i, j] for j in range(len(slots))
-        ) == 1
+            x[i]
+            for i, candidate in enumerate(candidates)
+            if candidate["sport"] == sport
+        ) >= 1
 
-    # 신규 강좌끼리는 같은 요일에 시간이 겹치지 않도록 설정
-    for i in candidates:
-        for k in candidates:
-            if i >= k:
-                continue
+    # 14. 동시 운영 제약조건
+    sport_slots = defaultdict(list)
+    total_slots = defaultdict(list)
 
-            for j, a in enumerate(candidates[i]):
-                for l, b in enumerate(candidates[k]):
-                    if (
-                        a["day"] == b["day"]
-                        and a["start"] < b["end"]
-                        and b["start"] < a["end"]
-                    ):
-                        model += x[i, j] + x[k, l] <= 1
+    for i, candidate in enumerate(candidates):
 
-    # 최적화 실행
-    model.solve(pulp.PULP_CBC_CMD(msg=False))
+        for day in candidate["days"]:
+
+            for minute in range(
+                candidate["start"],
+                candidate["end"]
+            ):
+
+                sport_slots[
+                    candidate["sport"], day, minute
+                ].append(i)
+
+                total_slots[day, minute].append(i)
+
+    # 동일한 제약조건 중복 제거
+    added_constraints = set()
+
+    # 종목별 동시 운영 제한
+    for (sport, day, minute), indices in sport_slots.items():
+
+        limit = sport_limits[sport]
+
+        key = (
+            tuple(sorted(indices)),
+            limit
+        )
+
+        if key not in added_constraints:
+
+            model += pulp.lpSum(
+                x[i] for i in indices
+            ) <= limit
+
+            added_constraints.add(key)
+
+    # 센터 전체 동시 운영 제한
+    for (day, minute), indices in total_slots.items():
+
+        key = (
+            tuple(sorted(indices)),
+            total_limit
+        )
+
+        if key not in added_constraints:
+
+            model += pulp.lpSum(
+                x[i] for i in indices
+            ) <= total_limit
+
+            added_constraints.add(key)
+
+    # 15. 최적화 실행
+    model.solve(
+        pulp.PULP_CBC_CMD(
+            msg=True,
+            timeLimit=60
+        )
+    )
 
     status = pulp.LpStatus[model.status]
 
     if status != "Optimal":
+
         return {
             "nice_time": [],
-            "optimization_status": status
+            "optimization_status": status,
+            "message": "최적 시간표 생성에 실패했습니다."
         }
 
-    # 결과 정리
+    # 16. 최적화 결과 정리
     optimized_schedule = []
+    change_summary = []
 
-    for i, slots in candidates.items():
-        for j, slot in enumerate(slots):
-            if pulp.value(x[i, j]) > 0.5:
-                optimized_schedule.append({
-                    "course": new_courses[i]["course"],
-                    "center": center,
-                    "day": slot["day"],
-                    "start": to_time(slot["start"]),
-                    "end": to_time(slot["end"]),
-                    "existing_overlap": slot["overlap"]
-                })
+    for i, candidate in enumerate(candidates):
 
+        new_count = int(round(pulp.value(x[i])))
+        old_count = candidate["original_count"]
+
+        if new_count > old_count:
+            action = "증설"
+
+        elif new_count < old_count:
+            action = "축소"
+
+        else:
+            action = "유지"
+
+        item = {
+            "course": candidate["course"],
+            "sport": candidate["sport"],
+            "center": center,
+            "audience": candidate["audience"],
+            "day": ",".join(candidate["days"]),
+            "start": to_time(candidate["start"]),
+            "end": to_time(candidate["end"]),
+            "capacity": candidate["capacity"],
+            "original_count": old_count,
+            "optimized_count": new_count,
+            "original_applicants":
+                candidate["original_applicants"],
+            "total_capacity":
+                candidate["capacity"] * new_count,
+            "action": action
+        }
+
+        # 변경 내역 저장
+        if action != "유지":
+            change_summary.append(item.copy())
+
+        # 최종 시간표에는 운영 강좌만 포함
+        if new_count > 0:
+            optimized_schedule.append(item)
+
+    # 17. 종목 및 수강대상별 개선 결과
+    demand_summary = []
+
+    for group in demand:
+
+        sport, audience = group
+
+        before_capacity = original_supply[group]
+
+        after_capacity = sum(
+            candidates[i]["capacity"]
+            * int(round(pulp.value(x[i])))
+
+            for i in group_indices[group]
+        )
+
+        before_served = min(
+            demand[group],
+            before_capacity
+        )
+
+        after_served = int(
+            round(pulp.value(served[group]))
+        )
+
+        demand_summary.append({
+            "sport": sport,
+            "audience": audience,
+            "applicants": demand[group],
+            "before_capacity": before_capacity,
+            "after_capacity": after_capacity,
+            "before_served": before_served,
+            "after_served": after_served,
+            "before_unmet":
+                demand[group] - before_served,
+            "after_unmet":
+                demand[group] - after_served
+        })
+
+    # 18. 최적화 전후 성과 비교
+    total_demand = sum(demand.values())
+
+    before_capacity = sum(
+        course["capacity"]
+        for course in courses
+    )
+
+    after_capacity = sum(
+        item["total_capacity"]
+        for item in optimized_schedule
+    )
+
+    before_served = sum(
+        item["before_served"]
+        for item in demand_summary
+    )
+
+    after_served = sum(
+        item["after_served"]
+        for item in demand_summary
+    )
+
+    optimized_minutes = sum(
+        candidate["duration"]
+        * len(candidate["days"])
+        * int(round(pulp.value(x[i])))
+
+        for i, candidate in enumerate(candidates)
+    )
+
+    metrics = {
+        "total_demand": total_demand,
+
+        "before_course_count": len(courses),
+
+        "after_course_count": sum(
+            item["optimized_count"]
+            for item in optimized_schedule
+        ),
+
+        "before_capacity": before_capacity,
+        "after_capacity": after_capacity,
+
+        "before_served": before_served,
+        "after_served": after_served,
+
+        "before_unmet": total_demand - before_served,
+        "after_unmet": total_demand - after_served,
+
+        "before_vacancy": before_capacity - before_served,
+        "after_vacancy": after_capacity - after_served,
+
+        "before_demand_rate": round(
+            before_served / total_demand * 100, 2
+        ) if total_demand else 0,
+
+        "after_demand_rate": round(
+            after_served / total_demand * 100, 2
+        ) if total_demand else 0,
+
+        "before_fill_rate": round(
+            before_served / before_capacity * 100, 2
+        ) if before_capacity else 0,
+
+        "after_fill_rate": round(
+            after_served / after_capacity * 100, 2
+        ) if after_capacity else 0,
+
+        "before_operating_minutes": original_minutes,
+        "after_operating_minutes": optimized_minutes,
+
+        "excluded_records": original_count - len(courses),
+
+        "objective_value": pulp.value(model.objective)
+    }
+
+    # 19. 최종 결과 반환
     return {
         "nice_time": optimized_schedule,
         "optimization_status": status,
-        "existing_course_count": len(df),
-        "target_month": target_month
+        "existing_course_count": len(courses),
+        "target_month": target_month,
+        "change_summary": change_summary,
+        "demand_summary": demand_summary,
+        "optimization_metrics": metrics
     }
 
 
 # 단독 실행 테스트
 if __name__ == "__main__":
-    from pathlib import Path
 
-    folder = Path(__file__).resolve().parent
+    # Ksponco/data 폴더
+    folder = Path(__file__).resolve().parent.parent / "data"
 
-    data1 = pd.read_csv(
-        folder / "bundang_time.csv",
-        encoding="cp949"
+    file_map = {
+        "bundang_time.csv": "분당",
+        "sports_time.csv": "올림픽",
+        "ansan_time.csv": "안산",
+        "anyang_time.csv": "안양",
+        "gunpo_time.csv": "군포",
+        "gwangmyeong_time.csv": "광명",
+        "hwaseong_time.csv": "화성",
+        "pyeongtaek_time.csv": "평택",
+        "seongnam_time.csv": "성남",
+        "siheung_time.csv": "시흥",
+        "suwon_time.csv": "수원",
+        "yongin_time.csv": "용인"
+    }
+
+    data_list = []
+
+    for filename, center_name in file_map.items():
+
+        file_path = folder / filename
+
+        temp = pd.read_csv(
+            file_path,
+            encoding="cp949"
+        )
+
+        temp = temp.rename(columns={
+            "시작종료시간": "수강시간",
+            "수강료": "수강금액",
+            "기간시작일": "수강시작일",
+            "기간종료일": "수강종료일"
+        })
+
+        if "센터명" not in temp.columns:
+            temp["센터명"] = center_name
+
+        data_list.append(temp)
+
+    df = pd.concat(
+        data_list,
+        ignore_index=True
     )
 
-    data2 = pd.read_csv(
-        folder / "sports_time.csv",
-        encoding="cp949"
-    )
-
-    data1 = data1.rename(columns={
-        "시작종료시간": "수강시간"
-    })
-
-    data1["센터명"] = "분당"
-    data2["센터명"] = "올림픽"
-
-    df = pd.concat([data1, data2], ignore_index=True)
-
+    # 테스트 조건
     test_state = {
-        "processed_data": {"df": df},
+        "processed_data": {
+            "df": df
+        },
         "center": "분당",
         "target_month": "2026-07",
-        "opening_time": "09:00",
-        "closing_time": "21:00",
-        "interval_minutes": 30,
-        "new_courses": [
-            {
-                "course": "신규 요가",
-                "duration": 60,
-                "allowed_days": ["월", "화", "수"]
-            },
-            {
-                "course": "신규 필라테스",
-                "duration": 60,
-                "allowed_days": ["화", "목", "금"]
-            }
-        ]
+
+        "demand_weight": 1.0,
+        "vacancy_weight": 0.3,
+        "change_weight": 0.5
     }
 
     result = time_optimizer(test_state)
 
-    print("최적화 상태:", result["optimization_status"])
-    print("분석 대상:", test_state["target_month"])
-    print("센터:", test_state["center"])
+    print("\n[최적화 상태]")
+    print(result["optimization_status"])
 
-    for item in result["nice_time"]:
-        print(item)
+    if result["optimization_status"] == "Optimal":
+
+        print("\n[최적화 전후 비교]")
+
+        for key, value in result["optimization_metrics"].items():
+            print(f"{key}: {value}")
+
+        print("\n[종목별 수요 분석]")
+
+        print(
+            pd.DataFrame(
+                result["demand_summary"]
+            ).to_string(index=False)
+        )
+
+        print("\n[강좌 변경 내역]")
+
+        print(
+            pd.DataFrame(
+                result["change_summary"]
+            ).to_string(index=False)
+        )
+
+        print("\n[최종 강좌 시간표]")
+
+        print(
+            pd.DataFrame(
+                result["nice_time"]
+            ).to_string(index=False)
+        )
+
+    else:
+        print(result.get("message"))
