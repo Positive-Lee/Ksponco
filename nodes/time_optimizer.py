@@ -5,6 +5,7 @@ import pandas as pd
 
 from collections import defaultdict
 from pathlib import Path
+from State import State, Course
 
 
 DAYS = ["월", "화", "수", "목", "금", "토", "일"]
@@ -38,6 +39,7 @@ def parse_time_range(value):
     try:
         start = to_minutes(match.group(1))
         end = to_minutes(match.group(2))
+
     except ValueError:
         return None
 
@@ -47,8 +49,10 @@ def parse_time_range(value):
     return start, end
 
 
-# 시간표 최적화
-def time_optimizer(state):
+# 시간표 최적화 노드
+def time_optimizer(state: State) -> State:
+
+    print("\n[STEP] 시간표 최적화 시작")
 
     # 1. 전처리 데이터 불러오기
     df = state["processed_data"]["df"].copy()
@@ -103,13 +107,15 @@ def time_optimizer(state):
         & (df["지원인원"] >= 0)
     ].copy()
 
-    # 경쟁률 및 초과 수요
+    # 경쟁률 계산
     df["경쟁률"] = df["지원인원"] / df["정원"]
 
+    # 초과지원인원 계산
     df["초과지원인원"] = (
         df["지원인원"] - df["정원"]
     ).clip(lower=0)
 
+    # 미달인원 계산
     df["미달인원"] = (
         df["정원"] - df["지원인원"]
     ).clip(lower=0)
@@ -119,7 +125,9 @@ def time_optimizer(state):
 
     for _, row in df.iterrows():
 
-        time_range = parse_time_range(row["수강시간"])
+        time_range = parse_time_range(
+            row["수강시간"]
+        )
 
         if time_range is None:
             continue
@@ -172,18 +180,20 @@ def time_optimizer(state):
         )
 
         demand[group] += course["applicants"]
+
         original_supply[group] += course["capacity"]
 
         sport_count[course["sport"]] += 1
 
     # 6. 기존 운영 자원 계산
+
     # 주간 총 강좌 운영시간
     original_minutes = sum(
         course["duration"] * len(course["days"])
         for course in courses
     )
 
-    # 기존 동시 운영 강좌 수 계산
+    # 기존 동시 운영 강좌 수
     sport_occupancy = defaultdict(int)
     total_occupancy = defaultdict(int)
 
@@ -200,7 +210,9 @@ def time_optimizer(state):
                     course["sport"], day, minute
                 ] += 1
 
-                total_occupancy[day, minute] += 1
+                total_occupancy[
+                    day, minute
+                ] += 1
 
     # 종목별 최대 동시 운영 강좌 수
     sport_limits = defaultdict(int)
@@ -219,8 +231,6 @@ def time_optimizer(state):
     )
 
     # 7. 강좌 편성 후보 생성
-    # 동일한 종목, 대상, 요일, 시간, 정원,
-    # 강좌명을 가진 기존 강좌를 묶어서 처리
     candidate_map = {}
 
     for course in courses:
@@ -299,13 +309,13 @@ def time_optimizer(state):
             cat="Integer"
         )
 
-        # 최적화 이후 종목·대상별 공급 정원
+        # 최적화 이후 공급 정원
         supply = pulp.lpSum(
             candidates[i]["capacity"] * x[i]
             for i in group_indices[group]
         )
 
-        # 충족 인원은 공급 정원을 초과할 수 없음
+        # 수요 충족 인원은 공급 정원 이하
         model += served[group] <= supply
 
         # 미충원 정원 계산
@@ -325,11 +335,14 @@ def time_optimizer(state):
         old_count = candidate["original_count"]
 
         model += changes[i] >= x[i] - old_count
+
         model += changes[i] >= old_count - x[i]
 
     # 11. 목적함수
     # 수요 충족 최대화
-    # 미충원 정원 및 시간표 변경 최소화
+    # 미충원 정원 최소화
+    # 불필요한 시간표 변경 최소화
+
     model += (
         demand_weight * pulp.lpSum(served.values())
         - vacancy_weight * pulp.lpSum(vacancy.values())
@@ -338,6 +351,7 @@ def time_optimizer(state):
 
     # 12. 주간 총 운영시간 제한
     model += pulp.lpSum(
+
         candidate["duration"]
         * len(candidate["days"])
         * x[i]
@@ -350,9 +364,13 @@ def time_optimizer(state):
     for sport in sport_count:
 
         model += pulp.lpSum(
+
             x[i]
+
             for i, candidate in enumerate(candidates)
+
             if candidate["sport"] == sport
+
         ) >= 1
 
     # 14. 동시 운영 제약조건
@@ -372,7 +390,9 @@ def time_optimizer(state):
                     candidate["sport"], day, minute
                 ].append(i)
 
-                total_slots[day, minute].append(i)
+                total_slots[
+                    day, minute
+                ].append(i)
 
     # 동일한 제약조건 중복 제거
     added_constraints = set()
@@ -412,14 +432,38 @@ def time_optimizer(state):
             added_constraints.add(key)
 
     # 15. 최적화 실행
+    print("\n[최적화 계산 시작]", flush=True)
+
+    print(
+        "후보 강좌 수:",
+        len(candidates),
+        flush=True
+    )
+
+    print(
+        "변수 수:",
+        len(model.variables()),
+        flush=True
+    )
+
+    print(
+        "제약조건 수:",
+        len(model.constraints),
+        flush=True
+    )
+
     model.solve(
         pulp.PULP_CBC_CMD(
             msg=True,
-            timeLimit=60
+            timeLimit=60,
+            gapRel=0.001
         )
     )
 
     status = pulp.LpStatus[model.status]
+
+    print("\n[최적화 계산 종료]")
+    print("최적화 상태:", status)
 
     if status != "Optimal":
 
@@ -430,47 +474,63 @@ def time_optimizer(state):
         }
 
     # 16. 최적화 결과 정리
-    optimized_schedule = []
-    change_summary = []
+    # State.py의 Course 구조 적용
+    optimized_schedule: list[Course] = []
+
+    change_summary: list[Course] = []
 
     for i, candidate in enumerate(candidates):
 
         new_count = int(round(pulp.value(x[i])))
+
         old_count = candidate["original_count"]
 
         if new_count > old_count:
+
             action = "증설"
 
         elif new_count < old_count:
+
             action = "축소"
 
         else:
+
             action = "유지"
 
-        item = {
+        # Course 타입 적용
+        item: Course = {
             "course": candidate["course"],
             "sport": candidate["sport"],
             "center": center,
             "audience": candidate["audience"],
+
             "day": ",".join(candidate["days"]),
+
             "start": to_time(candidate["start"]),
             "end": to_time(candidate["end"]),
+
             "capacity": candidate["capacity"],
+
             "original_count": old_count,
             "optimized_count": new_count,
+
             "original_applicants":
                 candidate["original_applicants"],
+
             "total_capacity":
                 candidate["capacity"] * new_count,
+
             "action": action
         }
 
         # 변경 내역 저장
         if action != "유지":
+
             change_summary.append(item.copy())
 
         # 최종 시간표에는 운영 강좌만 포함
         if new_count > 0:
+
             optimized_schedule.append(item)
 
     # 17. 종목 및 수강대상별 개선 결과
@@ -483,6 +543,7 @@ def time_optimizer(state):
         before_capacity = original_supply[group]
 
         after_capacity = sum(
+
             candidates[i]["capacity"]
             * int(round(pulp.value(x[i])))
 
@@ -501,13 +562,18 @@ def time_optimizer(state):
         demand_summary.append({
             "sport": sport,
             "audience": audience,
+
             "applicants": demand[group],
+
             "before_capacity": before_capacity,
             "after_capacity": after_capacity,
+
             "before_served": before_served,
             "after_served": after_served,
+
             "before_unmet":
                 demand[group] - before_served,
+
             "after_unmet":
                 demand[group] - after_served
         })
@@ -536,6 +602,7 @@ def time_optimizer(state):
     )
 
     optimized_minutes = sum(
+
         candidate["duration"]
         * len(candidate["days"])
         * int(round(pulp.value(x[i])))
@@ -544,8 +611,11 @@ def time_optimizer(state):
     )
 
     metrics = {
+
+        # 전체 수요
         "total_demand": total_demand,
 
+        # 강좌 수 비교
         "before_course_count": len(courses),
 
         "after_course_count": sum(
@@ -553,18 +623,29 @@ def time_optimizer(state):
             for item in optimized_schedule
         ),
 
+        # 전체 정원 비교
         "before_capacity": before_capacity,
         "after_capacity": after_capacity,
 
+        # 수요 충족 인원 비교
         "before_served": before_served,
         "after_served": after_served,
 
-        "before_unmet": total_demand - before_served,
-        "after_unmet": total_demand - after_served,
+        # 미충족 수요 비교
+        "before_unmet":
+            total_demand - before_served,
 
-        "before_vacancy": before_capacity - before_served,
-        "after_vacancy": after_capacity - after_served,
+        "after_unmet":
+            total_demand - after_served,
 
+        # 미충원 정원 비교
+        "before_vacancy":
+            before_capacity - before_served,
+
+        "after_vacancy":
+            after_capacity - after_served,
+
+        # 수요 충족률
         "before_demand_rate": round(
             before_served / total_demand * 100, 2
         ) if total_demand else 0,
@@ -573,6 +654,7 @@ def time_optimizer(state):
             after_served / total_demand * 100, 2
         ) if total_demand else 0,
 
+        # 정원 충족률
         "before_fill_rate": round(
             before_served / before_capacity * 100, 2
         ) if before_capacity else 0,
@@ -581,31 +663,52 @@ def time_optimizer(state):
             after_served / after_capacity * 100, 2
         ) if after_capacity else 0,
 
-        "before_operating_minutes": original_minutes,
-        "after_operating_minutes": optimized_minutes,
+        # 주간 운영시간
+        "before_operating_minutes":
+            original_minutes,
 
-        "excluded_records": original_count - len(courses),
+        "after_operating_minutes":
+            optimized_minutes,
 
-        "objective_value": pulp.value(model.objective)
+        # 제외된 데이터 수
+        "excluded_records":
+            original_count - len(courses),
+
+        # 목적함수 최종 점수
+        "objective_value":
+            pulp.value(model.objective)
     }
 
-    # 19. 최종 결과 반환
+    # 19. State에 최종 결과 반환
     return {
         "nice_time": optimized_schedule,
+
         "optimization_status": status,
+
         "existing_course_count": len(courses),
+
         "target_month": target_month,
+
         "change_summary": change_summary,
+
         "demand_summary": demand_summary,
-        "optimization_metrics": metrics
+
+        "optimization_metrics": metrics,
+
+        "message": "시간표 최적화 완료"
     }
 
 
+# ==================================================
 # 단독 실행 테스트
+# ==================================================
+
 if __name__ == "__main__":
 
     # Ksponco/data 폴더
-    folder = Path(__file__).resolve().parent.parent / "data"
+    folder = (
+        Path(__file__).resolve().parent.parent / "data"
+    )
 
     file_map = {
         "bundang_time.csv": "분당",
@@ -624,6 +727,8 @@ if __name__ == "__main__":
 
     data_list = []
 
+    print("\n[CSV 데이터 불러오기]")
+
     for filename, center_name in file_map.items():
 
         file_path = folder / filename
@@ -641,38 +746,63 @@ if __name__ == "__main__":
         })
 
         if "센터명" not in temp.columns:
+
             temp["센터명"] = center_name
 
         data_list.append(temp)
+
+        print(
+            f"{center_name}: {len(temp)}개 데이터"
+        )
 
     df = pd.concat(
         data_list,
         ignore_index=True
     )
 
-    # 테스트 조건
-    test_state = {
+    print("\n전체 데이터 수:", len(df))
+
+    # State 타입 적용
+    test_state: State = {
+
+        "retry_count": 0,
+
+        "max_retries": 3,
+
         "processed_data": {
             "df": df
         },
+
         "center": "분당",
+
         "target_month": "2026-07",
 
         "demand_weight": 1.0,
+
         "vacancy_weight": 0.3,
+
         "change_weight": 0.5
     }
 
+    # 최적화 노드 실행
     result = time_optimizer(test_state)
 
     print("\n[최적화 상태]")
+
     print(result["optimization_status"])
 
     if result["optimization_status"] == "Optimal":
 
+        print("\n[분석 대상]")
+
+        print("센터:", test_state["center"])
+
+        print("분석 월:", test_state["target_month"])
+
         print("\n[최적화 전후 비교]")
 
         for key, value in result["optimization_metrics"].items():
+
             print(f"{key}: {value}")
 
         print("\n[종목별 수요 분석]")
@@ -700,4 +830,5 @@ if __name__ == "__main__":
         )
 
     else:
+
         print(result.get("message"))
