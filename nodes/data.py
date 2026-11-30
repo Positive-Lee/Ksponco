@@ -25,18 +25,6 @@ def data(state):
     path10 = data_dir / "siheung_time.csv"
     path11 = data_dir / "suwon_time.csv"
     path12 = data_dir / "yongin_time.csv"
-    # path1 = r'C:\Users\User\Desktop\gongmo\bundang_time.csv'
-    # path2 = r'C:\Users\User\Desktop\gongmo\sports_time.csv'
-    # path3 = r'C:\Users\User\Desktop\gongmo\ansan_time.csv'
-    # path4 = r'C:\Users\User\Desktop\gongmo\anyang_time.csv'
-    # path5 = r'C:\Users\User\Desktop\gongmo\gunpo_time.csv'
-    # path6 = r'C:\Users\User\Desktop\gongmo\gwangmyeong_time.csv'
-    # path7 = r'C:\Users\User\Desktop\gongmo\hwaseong_time.csv'
-    # path8 = r'C:\Users\User\Desktop\gongmo\pyeongtaek_time.csv'
-    # path9 = r'C:\Users\User\Desktop\gongmo\seongnam_time.csv'
-    # path10 = r'C:\Users\User\Desktop\gongmo\siheung_time.csv'
-    # path11 = r'C:\Users\User\Desktop\gongmo\suwon_time.csv'
-    # path12 = r'C:\Users\User\Desktop\gongmo\yongin_time.csv'
 
     data1 = pd.read_csv(path1, encoding='cp949')
     data2 = pd.read_csv(path2, encoding='cp949')
