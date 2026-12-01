@@ -7,14 +7,11 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from langgraph.graph import StateGraph, START, END, MessagesState
 
 from IPython.display import Audio, display, Video
-from pathlib import Path
+from dotenv import load_dotenv
 
-key_path = Path(__file__).resolve().parent.parent / "api_key.txt"
-
-with open(key_path, "r", encoding="utf-8-sig") as f:
-    api_key = f.read().split(":", 1)[-1].strip()
-
-# LLM 객체 생성
+load_dotenv("api_key.txt")
+loaded = load_dotenv("api_key.txt", encoding="utf-8-sig")
+api_key = os.getenv("OPENAI_API_KEY")
 llm = ChatOpenAI(
     model="gpt-4.1-mini",
     api_key=api_key

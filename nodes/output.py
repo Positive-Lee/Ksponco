@@ -230,7 +230,7 @@ def output(state: State):
     return {
         'output_result': output_result
     }
-
+'''  테스트 코드
 if __name__ == "__main__":
 
     from nodes.data import data
@@ -247,3 +247,4 @@ if __name__ == "__main__":
     state.update(time_optimizer(state))
     state.update(test_schedule(state))
     state.update(output(state))
+'''
